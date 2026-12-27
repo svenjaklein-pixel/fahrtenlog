@@ -1,0 +1,215 @@
+import * as L from './logic.js';
+import * as geo from './geo.js';
+import * as pdf from './pdf.js';
+
+const $ = (s, r = document) => r.querySelector(s), KEY = 'fahrtenlog';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const km = (n, d = 0) => n.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const eur = n => n.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+const dd = s => s.split('-').reverse().join('.');
+const mName = m => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+const num = s => { s = String(s).trim().replace(/\s/g, ''); if (s === '') return null; s = s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : /^\d{1,3}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '') : s; const n = Number(s); return Number.isFinite(n) && n >= 0 ? n : null; };
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const TYPE = { g: 'Geschäftlich', l: 'Langstrecke' };
+const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+const blank = () => ({ version: 1, vehicles: [], current: null, trips: [], readings: [], active: null, me: { name: '', firm: '', addr: '' }, awake: true, lastBackup: null });
+
+let S; try { S = { ...blank(), ...JSON.parse(localStorage.getItem(KEY)) }; } catch { S = blank(); }
+let tab = 'fahren', month = L.monthStr(Date.now()), lock = null, geoErr = '', busy = false;
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('Speichern fehlgeschlagen. Bitte unter „Mehr“ ein Backup sichern.'); } }
+const car = (id = S.current) => S.vehicles.find(v => v.id === id);
+let tt; function toast(s) { const t = $('#toast'); t.textContent = s; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 4000); }
+
+/* ---------- Tracking ---------- */
+function start(type) {
+  if (S.active) return;
+  S.active = { type, vid: S.current, start: Date.now(), m: 0, gaps: [], first: null, last: null, seen: 0, end: null };
+  geoErr = ''; save(); track(); render();
+}
+function track() {
+  if (!S.active || S.active.end) return;
+  geo.watch(p => { geoErr = ''; if (!S.active || S.active.end) return; const had = S.active.first; L.addFix(S.active, p); save(); if (had) tick(); else if (tab === 'fahren') render(); },
+    e => { geoErr = e.code === 1 ? 'Kein Zugriff auf den Standort. Erlaube ihn in den iPhone-Einstellungen unter Datenschutz, Ortungsdienste, Safari-Websites. Kilometer kannst du am Ende auch selbst eintragen.' : 'Gerade kein GPS-Signal. Die App versucht es weiter.'; if (tab === 'fahren') render(); });
+  awake();
+}
+async function awake() { try { if (S.awake && S.active && !document.hidden && navigator.wakeLock) lock = await navigator.wakeLock.request('screen'); } catch { /* nicht kritisch */ } }
+async function stop() {
+  if (!S.active || busy) return;
+  S.active.end ??= Date.now(); save(); busy = true; render();
+  const a = S.active, p = Date.now() - a.end < 120000 ? await geo.here() : null;
+  if (p) L.addFix(a, p);
+  geo.unwatch(); lock?.release?.().catch(() => {}); lock = null;
+  let m = a.m, src = a.first ? 'gps' : 'manuell';
+  for (const [x, y] of a.gaps) { const r = await geo.route(x, y); m += r.m; src = r.ok && src !== 'geschätzt' ? 'route' : 'geschätzt'; }
+  const from = a.first ? await geo.address(a.first) : '', to = a.first ? await geo.address(a.last) : '';
+  const t = { id: uid(), type: a.type, vid: a.vid, start: a.start, end: a.end, from, to, purpose: '', km: L.round1(m / 1000), src, round: false };
+  S.trips.push(t); S.active = null; busy = false; month = L.monthStr(t.start); save(); render(); editTrip(t, true);
+}
+function tick() {
+  const a = S.active, o = $('#odo'); if (!a || !o) return;
+  o.textContent = km(a.m / 1000, 1);
+  const s = Math.floor(((a.end || Date.now()) - a.start) / 60000); $('#dur').textContent = s < 60 ? `${s} Min.` : `${Math.floor(s / 60)} Std. ${s % 60} Min.`;
+}
+setInterval(tick, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.active && !S.active.end) track(); });
+
+/* ---------- Ansichten ---------- */
+const head = t => `<div class="head"><h1>${t}</h1>${S.vehicles.length > 1 ? `<select data-ch="car" aria-label="Fahrzeug" ${S.active ? 'disabled' : ''}>${S.vehicles.map(v => `<option value="${v.id}" ${v.id === S.current ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select>` : `<span class="soft">${esc(car()?.name)}</span>`}</div>`;
+const install = () => standalone ? '' : `<div class="note"><p><strong>Erst auf den Home-Bildschirm legen.</strong> In Safari auf Teilen tippen, dann „Zum Home-Bildschirm“. Danach die App nur noch dort öffnen, denn Safari und Home-Bildschirm speichern getrennt.</p></div>`;
+const V = {
+  fahren() {
+    const a = S.active;
+    if (a) return `${head('Unterwegs')}<div class="sign live ${a.type}"><b>${TYPE[a.type]}</b><div class="odo"><span id="odo"></span><small>km</small></div><span id="dur"></span></div>
+      ${busy ? '<p role="status">Strecke und Adressen werden berechnet, einen Moment.</p>' : geoErr ? `<div class="note warn"><p>${geoErr}</p></div>` : a.first ? '<div class="note"><p><strong>Start gespeichert.</strong> Du kannst das Handy jetzt weglegen oder sperren. War die App zu, füllt sie die Lücke am Ende mit der schnellsten Straßenroute.</p></div>' : '<div class="note warn"><p><strong>Startpunkt wird gesucht.</strong> Lass die App noch kurz offen, bis er gespeichert ist.</p></div>'}
+      <button class="btn fill big" data-do="stop" ${busy ? 'disabled' : ''}>Fahrt beenden</button><button class="link red" data-do="discard" ${busy ? 'disabled' : ''}>Fahrt verwerfen</button>`;
+    const now = L.monthStr(Date.now()), due = !S.readings.some(r => r.vid === S.current && r.date.startsWith(now));
+    return `${head('Fahrt starten')}${install()}
+      ${due ? `<div class="note"><p><strong>Kilometerstand für ${mName(now)} fehlt.</strong></p><button class="btn" data-do="reading">Kilometerstand eintragen</button></div>` : ''}
+      <button class="sign g" data-do="start" data-v="g"><b>Geschäftlich</b><span>Kommt in den Monatsbeleg</span></button>
+      <button class="sign l" data-do="start" data-v="l"><b>Langstrecke</b><span>Privat, zählt für die Laufleistung</span></button>
+      <p class="soft small">Kurze Alltagsfahrten brauchst du nicht zu starten. Sie ergeben sich aus dem Kilometerstand am Monatsersten.</p>`;
+  },
+  fahrten() {
+    const ts = S.trips.filter(t => t.vid === S.current && L.monthStr(t.start) === month).sort((a, b) => b.start - a.start);
+    const sum = k => ts.filter(t => t.type === k).reduce((s, t) => s + t.km, 0), v = car(), money = L.cents(ts.filter(t => t.type === 'g').reduce((s, t) => s + L.tripAmount(t, v), 0));
+    return `${head('Fahrten')}<div class="month"><button data-do="month" data-v="-1" aria-label="Voriger Monat">‹</button><h2 style="margin:0">${mName(month)}</h2><button data-do="month" data-v="1" aria-label="Nächster Monat">›</button></div>
+      <div class="sum"><div><b>${km(sum('g'), 1)} km</b><i class="kg"></i>Geschäftlich</div><div><b>${km(sum('l'), 1)} km</b><i class="kl"></i>Langstrecke</div>${v.owner === 'privat' ? `<div><b>${eur(money)}</b>Pauschale</div>` : ''}</div>
+      ${ts.length ? `<ul class="list">${ts.map(t => `<li><button class="trip" data-do="edit" data-v="${t.id}"><i class="k${t.type}"></i><span class="t"><b>${t.purpose ? esc(t.purpose) : t.type === 'g' ? '<span class="miss">Zweck fehlt</span>' : 'Langstrecke'}</b><span class="soft small">${dd(L.dayStr(t.start)).slice(0, 6)} ${esc(short(t.from))} – ${esc(short(t.to))}</span></span><span class="k">${km(t.km, 1)} km</span></button></li>`).join('')}</ul>` : '<p class="soft">In diesem Monat gibt es noch keine Fahrten.</p>'}
+      <button class="btn fill" data-do="export" ${ts.length ? '' : 'disabled'}>Monat exportieren</button><button class="btn" data-do="add">Fahrt nachtragen</button>`;
+  },
+  km() {
+    const v = car(), rs = L.readingsOf(S, v.id), last = rs.at(-1), l = L.lease(S, v), ps = L.periods(S, v.id).reverse();
+    const since = last ? S.trips.filter(t => t.vid === v.id && L.dayStr(t.start) >= last.date).reduce((s, t) => s + t.km, 0) : 0;
+    return `${head('Kilometer')}<p class="figure">${last ? km(last.km) : '–'} km</p><p class="soft">${last ? `Stand vom ${dd(last.date)}${since ? `, seitdem ${km(since)} km getrackt` : ''}` : 'Noch kein Stand eingetragen'}</p>
+      <button class="btn fill" data-do="reading">Kilometerstand eintragen</button>
+      <h2>Deine echte Laufleistung</h2>${l ? `<dl><div><dt>Schnitt pro Monat</dt><dd>${km(l.perMonth)} km</dd></div><div><dt>Hochgerechnet aufs Jahr</dt><dd>${km(l.perYear)} km</dd></div><div><dt>Datenbasis</dt><dd>${l.days} Tage</dd></div></dl>${l.days < 60 ? '<p class="soft small">Ab etwa drei Monaten wird die Hochrechnung verlässlich.</p>' : ''}` : '<p class="soft">Sobald zwei Kilometerstände eingetragen sind, siehst du hier deinen Schnitt.</p>'}
+      ${v.kmYear ? `<h2>Leasing</h2><dl><div><dt>Vereinbart pro Jahr</dt><dd>${km(v.kmYear)} km</dd></div>${l?.allowed !== undefined ? `<div><dt>Bis ${dd(l.until)} erlaubt</dt><dd>${km(l.allowed)} km</dd></div><div><dt>Tatsächlich gefahren</dt><dd>${km(l.used)} km</dd></div><div><dt>${l.diff > 0 ? 'Drüber' : 'Puffer'}</dt><dd class="${l.diff > 0 ? 'miss' : ''}">${km(Math.abs(l.diff))} km</dd></div>${l.end !== undefined ? `<div><dt>Prognose zum Vertragsende</dt><dd class="${l.end > 0 ? 'miss' : ''}">${km(Math.abs(l.end))} km ${l.end > 0 ? 'zu viel' : 'übrig'}</dd></div>` : ''}` : ''}</dl>` : '<button class="link" data-do="car" data-v="'+v.id+'">Leasingvertrag hinterlegen</button>'}
+      ${ps.length ? `<h2>Wofür du fährst</h2><p class="legend"><span><i class="key kg"></i>Geschäftlich</span><span><i class="key kl"></i>Langstrecke</span><span><i class="key kr"></i>Alltag</span></p>${ps.map(p => `<div class="per"><div class="top"><span>${dd(p.from)} bis ${dd(p.to)}</span><b>${km(p.total)} km</b></div><div class="bar" aria-hidden="true"><i class="kg" style="flex:${p.biz}"></i><i class="kl" style="flex:${p.long}"></i><i class="kr" style="flex:${p.rest}"></i></div><span class="soft small">${km(p.biz)} geschäftlich, ${km(p.long)} Langstrecke, ${km(p.rest)} Alltag</span>${p.over ? '<p class="miss small">Getrackt ist mehr als der Tacho zeigt. Prüfe Fahrten und Kilometerstände.</p>' : ''}</div>`).join('')}` : ''}
+      ${rs.length ? `<h2>Eingetragene Stände</h2><ul class="list">${rs.slice().reverse().map(r => `<li><button class="trip flat" data-do="reading" data-v="${r.id}"><i></i><span class="t">${dd(r.date)}</span><span class="k">${km(r.km)} km</span></button></li>`).join('')}</ul>` : ''}`;
+  },
+  mehr() {
+    return `<div class="head"><h1>Mehr</h1></div><h2>Fahrzeuge</h2><ul class="list">${S.vehicles.map(v => `<li><button class="trip" data-do="car" data-v="${v.id}"><i></i><span class="t"><b>${esc(v.name)}</b><span class="soft small">${OWN[v.owner]}</span></span><span class="k"></span></button></li>`).join('')}</ul><button class="btn" data-do="car">Fahrzeug hinzufügen</button>
+      <h2>Angaben für den Beleg</h2><form data-form="me"><label>Name<input name="name" autocomplete="name" value="${esc(S.me.name)}"></label><label>Firma<input name="firm" autocomplete="organization" value="${esc(S.me.firm)}"></label><label>Adresse<input name="addr" autocomplete="street-address" placeholder="Straße 1, 12345 Ort" value="${esc(S.me.addr)}"></label><button class="btn">Angaben speichern</button></form>
+      <h2>Beim Einsteigen erinnern</h2><ol><li>Kurzbefehle öffnen, dann Automation, dann Plus.</li><li>CarPlay wählen, „Verbindet“ und „Sofort ausführen“.</li><li>Neuer leerer Kurzbefehl: „Mitteilung anzeigen“ mit dem Text „Fahrt starten?“.</li><li>Dasselbe mit „Trennt“ und „Fahrt beenden?“.</li></ol>
+      <h2>Tracking</h2><label class="check"><input type="checkbox" data-ch="awake" ${S.awake ? 'checked' : ''}>Display während der Fahrt anlassen</label><p class="soft small">Genauer, weil das GPS durchläuft, solange die App offen ist.</p>
+      <h2>Daten sichern</h2><p>Alle Fahrten liegen nur auf diesem Handy. ${S.lastBackup ? `Letztes Backup: ${dd(S.lastBackup)}.` : 'Es gibt noch kein Backup.'}</p><button class="btn" data-do="backup">Backup sichern</button><label class="btn" style="text-align:center;color:inherit;font-size:17px">Backup einspielen<input type="file" accept="application/json,.json" data-ch="restore" hidden></label>
+      <p class="soft small">Für Adressen und Routen gehen die Koordinaten von Start, Ziel und Lücken an OpenStreetMap-Dienste. Karten- und Routendaten © OpenStreetMap-Mitwirkende. Kein finanzamtkonformes Fahrtenbuch.</p>`;
+  },
+};
+const short = s => { const p = (s || '?').split(','); return (p.at(-1).trim().replace(/^\d{5} /, '')) || '?'; };
+const OWN = { privat: 'Privatauto, Kilometerpauschale', arbeitgeber: 'Firmenwagen vom Arbeitgeber', betrieb: 'Auto im eigenen Betrieb' };
+function render() {
+  $('#tabs').hidden = !S.vehicles.length; $('#tabs').style.display = S.vehicles.length ? '' : 'none';
+  if (!S.vehicles.length) { $('#view').innerHTML = `<h1 style="margin-bottom:16px">Fahrtenlog</h1><p>Geschäftsfahrten und Langstrecken per Knopfdruck, dazu einmal im Monat der Kilometerstand.</p>${install()}<button class="btn fill" data-do="car">Fahrzeug anlegen</button><label class="btn" style="text-align:center;color:inherit;font-size:17px">Backup einspielen<input type="file" accept="application/json,.json" data-ch="restore" hidden></label>`; return; }
+  $('#view').innerHTML = V[tab](); tick();
+  document.querySelectorAll('#tabs button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+}
+
+/* ---------- Formulare ---------- */
+const sheet = $('#sheet');
+function open(html, submit) { sheet.innerHTML = html; const f = $('form', sheet); if (f) f.onsubmit = e => { e.preventDefault(); submit(new FormData(f), f); }; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
+const close = () => sheet.open && sheet.close();
+const cancel = '<button type="button" class="link" data-do="close">Schließen</button>';
+
+function editTrip(t, fresh) {
+  const isNew = !S.trips.includes(t), recent = [...new Set(S.trips.slice().reverse().filter(x => x.type === 'g' && x.purpose).map(x => x.purpose))].slice(0, 5);
+  let type = t.type, round = t.round; const mins = (t.end - t.start) / 60000;
+  const hint = fresh && t.km < 1 && mins > 10 ? 'Kaum Kilometer für diese Dauer. Warst du hin und zurück in einer Fahrt? Dann trag die Kilometer selbst ein oder berechne die Strecke aus den Adressen.' : t.src === 'geschätzt' && t.km ? 'Ohne Netz geschätzt. Tippe auf „Strecke berechnen“, sobald du wieder online bist.' : fresh && t.src === 'route' ? 'Die App war zwischendurch zu. Die Lücke wurde mit der schnellsten Straßenroute gefüllt, bitte kurz prüfen.' : '';
+  open(`<h2>${isNew ? 'Fahrt nachtragen' : fresh ? 'Fahrt beendet' : 'Fahrt bearbeiten'}</h2>${hint ? `<div class="note" style="background:var(--ground)"><p>${hint}</p></div>` : ''}<form>
+    <div class="seg" role="group" aria-label="Art der Fahrt"><button type="button" class="g" data-type="g">Geschäftlich</button><button type="button" class="l" data-type="l">Langstrecke</button></div>
+    <label>Zweck oder Kunde<input name="purpose" value="${esc(t.purpose)}" placeholder="z. B. Vor-Ort-Termin, Name des Kunden"></label>
+    ${recent.length ? `<div class="chips">${recent.map(r => `<button type="button" data-chip="${esc(r)}">${esc(r)}</button>`).join('')}</div>` : ''}
+    <label>Von<input name="from" value="${esc(t.from)}"></label><label>Nach<input name="to" value="${esc(t.to)}"></label>
+    <button type="button" class="btn" id="calc">Strecke berechnen</button>
+    <label>Kilometer<input class="kmin" name="km" inputmode="decimal" value="${t.km ? km(t.km, 1) : ''}"></label>
+    <label class="check"><input type="checkbox" id="round" ${round ? 'checked' : ''}>Hin und zurück (Kilometer verdoppeln)</label>
+    <label>Beginn<input type="datetime-local" name="start" required value="${L.localInput(t.start)}"></label><label>Ende<input type="datetime-local" name="end" required value="${L.localInput(t.end)}"></label>
+    <button class="btn fill">Fahrt speichern</button>${isNew ? '' : '<button type="button" class="link red" id="del">Fahrt löschen</button> '}${cancel}</form>`, fd => {
+    const k = num(fd.get('km')), a = +new Date(fd.get('start')), b = +new Date(fd.get('end'));
+    if (k === null || k === 0) return toast('Bitte die Kilometer eintragen.');
+    if (!(b >= a)) return toast('Das Ende liegt vor dem Beginn.');
+    Object.assign(t, { type, purpose: fd.get('purpose').trim(), from: fd.get('from').trim(), to: fd.get('to').trim(), km: L.round1(k), start: a, end: b, round, src });
+    if (isNew) S.trips.push(t); month = L.monthStr(a); save(); close(); render(); toast('Fahrt gespeichert');
+  });
+  let src = t.src; const f = $('form', sheet), paint = () => sheet.querySelectorAll('[data-type]').forEach(b => b.setAttribute('aria-pressed', b.dataset.type === type)); paint();
+  f.addEventListener('click', e => { const b = e.target.closest('button'); if (b?.dataset.type) { type = b.dataset.type; paint(); } if (b?.dataset.chip) f.purpose.value = b.dataset.chip; });
+  f.km.oninput = () => { src = 'manuell'; };
+  $('#round').onchange = e => { round = e.target.checked; const k = num(f.km.value); if (k) f.km.value = km(L.round1(round ? k * 2 : k / 2), 1); };
+  $('#calc').onclick = async e => {
+    const b = e.target; if (!f.from.value.trim() || !f.to.value.trim()) return toast('Bitte Von und Nach ausfüllen.');
+    b.disabled = true; b.textContent = 'Wird berechnet';
+    try { const x = await geo.find(f.from.value), y = await geo.find(f.to.value); if (!x || !y) toast(`Adresse nicht gefunden: ${x ? f.to.value : f.from.value}`); else { const r = await geo.route(x, y); if (r.ok) { f.km.value = km(L.round1(r.m / 1000 * (round ? 2 : 1)), 1); src = 'route'; } else toast('Routendienst nicht erreichbar. Bitte Kilometer selbst eintragen.'); } } catch { toast('Keine Verbindung. Bitte Kilometer selbst eintragen.'); }
+    b.disabled = false; b.textContent = 'Strecke berechnen';
+  };
+  const del = $('#del'); if (del) del.onclick = () => { if (confirm('Diese Fahrt endgültig löschen?')) { S.trips = S.trips.filter(x => x !== t); save(); close(); render(); toast('Fahrt gelöscht'); } };
+}
+function editReading(id) {
+  const old = S.readings.find(r => r.id === id), first = L.dayStr(Date.now()).slice(0, 8) + '01', has = S.readings.some(r => r.vid === S.current && r.date === first);
+  open(`<h2>Kilometerstand eintragen</h2><form><label>Stand laut Tacho<input class="kmin" name="km" inputmode="numeric" required value="${old ? km(old.km) : ''}"></label><label>Datum<input type="date" name="date" required value="${old?.date || (has ? L.dayStr(Date.now()) : new Date().getDate() <= 5 ? first : L.dayStr(Date.now()))}"></label><button class="btn fill">Kilometerstand speichern</button>${old ? '<button type="button" class="link red" id="del">Stand löschen</button> ' : ''}${cancel}</form>`, fd => {
+    const k = num(fd.get('km')), date = fd.get('date'); if (k === null) return toast('Bitte eine Zahl eintragen.');
+    const rs = L.readingsOf(S, S.current).filter(r => r !== old && r.date !== date), lo = rs.filter(r => r.date < date).at(-1), hi = rs.find(r => r.date > date);
+    if (lo && k < lo.km) return toast(`Am ${dd(lo.date)} waren es schon ${km(lo.km)} km.`); if (hi && k > hi.km) return toast(`Am ${dd(hi.date)} waren es erst ${km(hi.km)} km.`);
+    S.readings = S.readings.filter(r => r !== old && !(r.vid === S.current && r.date === date)); S.readings.push({ id: old?.id || uid(), vid: S.current, date, km: Math.round(k) }); save(); close(); render(); toast('Kilometerstand gespeichert');
+  });
+  const del = $('#del'); if (del) del.onclick = () => { if (confirm('Diesen Kilometerstand löschen?')) { S.readings = S.readings.filter(r => r !== old); save(); close(); render(); } };
+}
+function editCar(id) {
+  const v = car(id), o = v?.owner || '';
+  const opt = (k, t) => `<option value="${k}" ${o === k ? 'selected' : ''}>${t}</option>`;
+  open(`<h2>${v ? 'Fahrzeug bearbeiten' : 'Fahrzeug anlegen'}</h2><form><label>Bezeichnung<input name="name" required value="${esc(v?.name)}" placeholder="z. B. Skoda Elroq"></label><label>Kennzeichen<input name="plate" autocapitalize="characters" value="${esc(v?.plate)}"></label>
+    <label>Wem gehört das Auto?<select name="owner" required><option value="">Bitte wählen</option>${opt('privat', 'Mir privat')}${opt('arbeitgeber', 'Firmenwagen vom Arbeitgeber')}${opt('betrieb', 'Meinem eigenen Betrieb')}</select></label><div id="own"></div>
+    ${v ? '' : `<label>Kilometerstand heute<input name="now" inputmode="numeric" class="kmin"></label>`}
+    <h2 style="font-size:21px">Leasing (freiwillig)</h2><label>Kilometer pro Jahr laut Vertrag<input name="kmYear" inputmode="numeric" value="${v?.kmYear ? km(v.kmYear) : ''}" placeholder="z. B. 30.000"></label><div class="two"><label>Beginn<input type="date" name="leaseStart" value="${v?.leaseStart || ''}"></label><label>Ende<input type="date" name="leaseEnd" value="${v?.leaseEnd || ''}"></label></div><label>Kilometerstand bei Übernahme<input name="leaseStartKm" inputmode="numeric" value="${v?.leaseStartKm ?? ''}"></label>
+    <button class="btn fill">Fahrzeug speichern</button>${v && S.vehicles.length > 1 ? '<button type="button" class="link red" id="del">Fahrzeug löschen</button> ' : ''}${cancel}</form>`, fd => {
+    const g = k => fd.get(k)?.trim() || '', ls = g('leaseStart'), le = g('leaseEnd'); if (ls && le && le <= ls) return toast('Das Leasingende liegt vor dem Beginn.');
+    for (const k of ['now', 'kmYear', 'leaseStartKm', 'rate']) if (g(k) && num(g(k)) === null) return toast('Bitte bei den Zahlen nur Ziffern eintragen.');
+    const n = v || { id: uid() }; Object.assign(n, { name: g('name'), plate: g('plate'), owner: g('owner'), rate: num(g('rate')) || v?.rate || L.RATE, kmYear: num(g('kmYear')), leaseStart: ls || null, leaseEnd: le || null, leaseStartKm: num(g('leaseStartKm')) });
+    if (!v) { S.vehicles.push(n); if (!S.active) S.current = n.id; const k = num(g('now')); if (k !== null) S.readings.push({ id: uid(), vid: n.id, date: L.dayStr(Date.now()), km: Math.round(k) }); navigator.storage?.persist?.(); }
+    save(); close(); render(); toast('Fahrzeug gespeichert');
+  });
+  const sel = $('select', sheet), box = $('#own'), info = () => { box.innerHTML = sel.value === 'privat' ? `<label>Kilometerpauschale in Euro<input name="rate" inputmode="decimal" value="${km(v?.rate ?? L.RATE, 2)}"></label>` : sel.value === 'arbeitgeber' ? '<div class="note" style="background:var(--ground)"><p>Zahlt der Arbeitgeber alle Kosten, kannst du für eigene Aufträge keine Pauschale absetzen (BFH III R 33/14). Der Export ist deshalb ein Kilometernachweis ohne Betrag.</p></div>' : sel.value === 'betrieb' ? '<div class="note" style="background:var(--ground)"><p>Hier buchst du die echten Kosten wie Rate und Tanken. Der Export ist deshalb ein Kilometernachweis ohne Betrag.</p></div>' : ''; };
+  sel.onchange = info; info();
+  const del = $('#del'); if (del) del.onclick = () => { if (S.active?.vid === id) return toast('Erst die laufende Fahrt beenden.'); if (confirm('Fahrzeug mit allen Fahrten und Kilometerständen löschen?')) { S.vehicles = S.vehicles.filter(x => x.id !== id); S.trips = S.trips.filter(x => x.vid !== id); S.readings = S.readings.filter(x => x.vid !== id); if (S.current === id) S.current = S.vehicles[0].id; save(); close(); render(); } };
+}
+
+/* ---------- Export ---------- */
+async function share(blob, name) {
+  const f = new File([blob], name, { type: blob.type.split(';')[0] });
+  if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return true; } catch (e) { if (e.name === 'AbortError') return false; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); return true;
+}
+function exportMonth() {
+  const v = car(), all = S.trips.filter(t => t.vid === v.id && L.monthStr(t.start) === month).sort((a, b) => a.start - b.start), g = all.filter(t => t.type === 'g'), miss = g.filter(t => !t.purpose || !t.from || !t.to).length;
+  const no = `FK-${month}${S.vehicles.length > 1 ? '-' + (S.vehicles.indexOf(v) + 1) : ''}`;
+  const ready = pdf.prepare();
+  open(`<h2>${mName(month)} exportieren</h2>${miss ? `<div class="note warn" style="background:var(--ground)"><p>Bei ${miss} ${miss === 1 ? 'Fahrt fehlt' : 'Fahrten fehlen'} Zweck oder Adresse. Für den Beleg brauchst du beides.</p></div>` : ''}${S.me.name ? '' : '<div class="note warn" style="background:var(--ground)"><p>Dein Name fehlt noch. Trag ihn unter „Mehr“ ein.</p></div>'}
+    <p>${v.owner === 'privat' ? `${g.length} geschäftliche Fahrten, zusammen ${eur(L.cents(g.reduce((s, t) => s + L.tripAmount(t, v), 0)))}. Das PDF lädst du in Lexoffice als Ausgabe hoch.` : 'Kilometernachweis ohne Betrag, also für deine Ablage und nicht als Ausgabe in Lexoffice.'}</p>
+    <button class="btn fill" id="xpdf" disabled>PDF teilen</button><button class="btn" id="xcsv">CSV für Excel teilen</button>${cancel}`);
+  const b = $('#xpdf'); ready.then(() => { b.disabled = !g.length; }).catch(() => toast('PDF-Funktion konnte nicht geladen werden. Bitte mit Internet erneut öffnen.'));
+  b.onclick = () => share(pdf.build(g, v, S.me, month, no), `Fahrtkosten_${month}.pdf`);
+  $('#xcsv').onclick = () => share(new Blob([L.csv(all, S.vehicles)], { type: 'text/csv' }), `Fahrten_${month}.csv`);
+}
+async function restore(file) {
+  try {
+    const d = JSON.parse(await file.text()); if (!['vehicles', 'trips', 'readings'].every(k => Array.isArray(d[k])) || !d.vehicles.length) throw 0;
+    if (S.vehicles.length && !confirm('Alle jetzigen Daten durch das Backup ersetzen?')) return;
+    S = { ...blank(), ...d, active: null }; if (!car()) S.current = S.vehicles[0].id; save(); render(); toast('Backup eingespielt');
+  } catch { toast('Diese Datei ist kein Fahrtenlog-Backup.'); }
+}
+
+/* ---------- Ereignisse ---------- */
+const DO = {
+  start: v => start(v), stop, close, export: exportMonth, reading: v => editReading(v), car: v => editCar(v),
+  discard() { if (confirm('Diese Fahrt verwerfen? Sie wird nicht gespeichert.')) { geo.unwatch(); lock?.release?.().catch(() => {}); S.active = null; save(); render(); } },
+  month(v) { month = L.shiftMonth(month, +v); render(); },
+  edit: v => editTrip(S.trips.find(t => t.id === v)),
+  add: () => editTrip({ id: uid(), type: 'g', vid: S.current, start: Date.now() - 36e5, end: Date.now(), from: '', to: '', purpose: '', km: 0, src: 'manuell', round: false }),
+  async backup() { const { active, ...d } = S, day = L.dayStr(Date.now()); if (await share(new Blob([JSON.stringify(d)], { type: 'application/json' }), `Fahrtenlog-Backup_${day}.json`)) { S.lastBackup = day; save(); render(); } },
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b && !b.disabled) DO[b.dataset.do](b.dataset.v); const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; render(); scrollTo(0, 0); } });
+document.addEventListener('change', e => { const k = e.target.dataset.ch; if (k === 'car') { S.current = e.target.value; save(); render(); } if (k === 'awake') { S.awake = e.target.checked; save(); } if (k === 'restore' && e.target.files[0]) restore(e.target.files[0]); });
+document.addEventListener('submit', e => { if (e.target.dataset.form === 'me') { e.preventDefault(); S.me = Object.fromEntries(new FormData(e.target)); save(); toast('Angaben gespeichert'); } });
+
+render();
+if (S.active) S.active.end ? stop() : track();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
