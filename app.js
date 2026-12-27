@@ -60,7 +60,7 @@ const V = {
   fahren() {
     const a = S.active;
     if (a) return `${head('Unterwegs')}<div class="sign live ${a.type}"><b>${TYPE[a.type]}</b><div class="odo"><span id="odo"></span><small>km</small></div><span id="dur"></span></div>
-      ${busy ? '<p role="status">Strecke und Adressen werden berechnet, einen Moment.</p>' : geoErr ? `<div class="note warn"><p>${geoErr}</p></div>` : a.first ? '<div class="note"><p><strong>Start gespeichert.</strong> Du kannst das Handy jetzt weglegen oder sperren. War die App zu, füllt sie die Lücke am Ende mit der schnellsten Straßenroute.</p></div>' : '<div class="note warn"><p><strong>Startpunkt wird gesucht.</strong> Lass die App noch kurz offen, bis er gespeichert ist.</p></div>'}
+      ${busy ? '<p role="status">Strecke und Adressen werden berechnet, einen Moment.</p>' : geoErr ? `<div class="note warn"><p>${geoErr}</p></div>` : a.first ? '<div class="note"><p><strong>Start gespeichert.</strong> Lass die App offen, dann läuft das GPS durch. Navi und Musik bedienst du über CarPlay. Sperrst du das Handy oder öffnest eine andere App, wird die Lücke am Ende mit der schnellsten Straßenroute gefüllt.</p></div>' : '<div class="note warn"><p><strong>Startpunkt wird gesucht.</strong> Lass die App noch kurz offen, bis er gespeichert ist.</p></div>'}
       <button class="btn fill big" data-do="stop" ${busy ? 'disabled' : ''}>Fahrt beenden</button><button class="link red" data-do="discard" ${busy ? 'disabled' : ''}>Fahrt verwerfen</button>`;
     const now = L.monthStr(Date.now()), due = !S.readings.some(r => r.vid === S.current && r.date.startsWith(now));
     return `${head('Fahrt starten')}${install()}
