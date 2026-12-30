@@ -10,12 +10,12 @@ const dd = s => s.split('-').reverse().join('.');
 const mName = m => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
 const num = s => { s = String(s).trim().replace(/\s/g, ''); if (s === '') return null; s = s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : /^\d{1,3}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '') : s; const n = Number(s); return Number.isFinite(n) && n >= 0 ? n : null; };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const TYPE = { g: 'Geschäftlich', l: 'Langstrecke' };
+const TYPE = { g: 'Geschäftlich', l: 'Privat' };
 const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 const blank = () => ({ version: 1, vehicles: [], current: null, trips: [], readings: [], active: null, me: { name: '', firm: '', addr: '' }, awake: true, lastBackup: null });
 
 let S; try { S = { ...blank(), ...JSON.parse(localStorage.getItem(KEY)) }; } catch { S = blank(); }
-let tab = 'fahren', month = L.monthStr(Date.now()), lock = null, geoErr = '', busy = false;
+let tab = 'fahren', month = L.monthStr(Date.now()), lock = null, geoErr = '', busy = false, range = 'monat', statM = month;
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('Speichern fehlgeschlagen. Bitte unter „Mehr“ ein Backup sichern.'); } }
 const car = (id = S.current) => S.vehicles.find(v => v.id === id);
 let tt; function toast(s) { const t = $('#toast'); t.textContent = s; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 4000); }
@@ -63,28 +63,36 @@ const V = {
       ${busy ? '<p role="status">Strecke und Adressen werden berechnet, einen Moment.</p>' : geoErr ? `<div class="note warn"><p>${geoErr}</p></div>` : a.first ? '<div class="note"><p><strong>Start gespeichert.</strong> Lass die App offen, dann läuft das GPS durch. Navi und Musik bedienst du über CarPlay. Sperrst du das Handy oder öffnest eine andere App, wird die Lücke am Ende mit der schnellsten Straßenroute gefüllt.</p></div>' : '<div class="note warn"><p><strong>Startpunkt wird gesucht.</strong> Lass die App noch kurz offen, bis er gespeichert ist.</p></div>'}
       <button class="btn fill big" data-do="stop" ${busy ? 'disabled' : ''}>Fahrt beenden</button><button class="link red" data-do="discard" ${busy ? 'disabled' : ''}>Fahrt verwerfen</button>`;
     const now = L.monthStr(Date.now()), due = !S.readings.some(r => r.vid === S.current && r.date.startsWith(now));
-    return `${head('Fahrt starten')}${install()}
+    return `${head('Fahrt starten')}${install()}${totals()}
       ${due ? `<div class="note"><p><strong>Kilometerstand für ${mName(now)} fehlt.</strong></p><button class="btn" data-do="reading">Kilometerstand eintragen</button></div>` : ''}
       <button class="sign g" data-do="start" data-v="g"><b>Geschäftlich</b><span>Kommt in den Monatsbeleg</span></button>
-      <button class="sign l" data-do="start" data-v="l"><b>Langstrecke</b><span>Privat, zählt für die Laufleistung</span></button>
-      <p class="soft small">Kurze Alltagsfahrten brauchst du nicht zu starten. Sie ergeben sich aus dem Kilometerstand am Monatsersten.</p>`;
+      <button class="sign l" data-do="start" data-v="l"><b>Privat</b><span>Zählt nur für deine Kilometer</span></button>
+      <p class="soft small">Die Art kannst du nach der Fahrt jederzeit ändern. Kurze Wege wie Einkaufen musst du nicht starten, der Tachostand am Monatsersten erfasst sie mit.</p>`;
   },
   fahrten() {
     const ts = S.trips.filter(t => t.vid === S.current && L.monthStr(t.start) === month).sort((a, b) => b.start - a.start);
     const sum = k => ts.filter(t => t.type === k).reduce((s, t) => s + t.km, 0), v = car(), money = L.cents(ts.filter(t => t.type === 'g').reduce((s, t) => s + L.tripAmount(t, v), 0));
     return `${head('Fahrten')}<div class="month"><button data-do="month" data-v="-1" aria-label="Voriger Monat">‹</button><h2 style="margin:0">${mName(month)}</h2><button data-do="month" data-v="1" aria-label="Nächster Monat">›</button></div>
-      <div class="sum"><div><b>${km(sum('g'), 1)} km</b><i class="kg"></i>Geschäftlich</div><div><b>${km(sum('l'), 1)} km</b><i class="kl"></i>Langstrecke</div>${v.owner === 'privat' ? `<div><b>${eur(money)}</b>Pauschale</div>` : ''}</div>
-      ${ts.length ? `<ul class="list">${ts.map(t => `<li><button class="trip" data-do="edit" data-v="${t.id}"><i class="k${t.type}"></i><span class="t"><b>${t.purpose ? esc(t.purpose) : t.type === 'g' ? '<span class="miss">Zweck fehlt</span>' : 'Langstrecke'}</b><span class="soft small">${dd(L.dayStr(t.start)).slice(0, 6)} ${esc(short(t.from))} – ${esc(short(t.to))}</span></span><span class="k">${km(t.km, 1)} km</span></button></li>`).join('')}</ul>` : '<p class="soft">In diesem Monat gibt es noch keine Fahrten.</p>'}
+      <div class="sum"><div><b>${km(sum('g'), 1)} km</b><i class="kg"></i>Geschäftlich</div><div><b>${km(sum('l'), 1)} km</b><i class="kl"></i>Privat</div>${v.owner === 'privat' ? `<div><b>${eur(money)}</b>Pauschale</div>` : ''}</div>
+      ${ts.length ? `<ul class="cards">${ts.map(t => `<li class="card tc"><button class="open" data-do="edit" data-v="${t.id}"><span class="t"><b>${t.purpose ? esc(t.purpose) : t.type === 'g' ? '<span class="miss">Zweck fehlt</span>' : 'Privatfahrt'}</b><span class="soft small">${dd(L.dayStr(t.start)).slice(0, 6)}, ${L.localInput(t.start).slice(11)} Uhr<br>${esc(short(t.from))} – ${esc(short(t.to))}</span></span><span class="k">${km(t.km, 1)} km</span></button>${seg(t.type, `data-do="type" data-id="${t.id}"`)}</li>`).join('')}</ul>` : '<p class="soft">In diesem Monat gibt es noch keine Fahrten.</p>'}
       <button class="btn fill" data-do="export" ${ts.length ? '' : 'disabled'}>Monat exportieren</button><button class="btn" data-do="add">Fahrt nachtragen</button>`;
   },
   km() {
-    const v = car(), rs = L.readingsOf(S, v.id), last = rs.at(-1), l = L.lease(S, v), ps = L.periods(S, v.id).reverse();
-    const since = last ? S.trips.filter(t => t.vid === v.id && L.dayStr(t.start) >= last.date).reduce((s, t) => s + t.km, 0) : 0;
-    return `${head('Kilometer')}<p class="figure">${last ? km(last.km) : '–'} km</p><p class="soft">${last ? `Stand vom ${dd(last.date)}${since ? `, seitdem ${km(since)} km getrackt` : ''}` : 'Noch kein Stand eingetragen'}</p>
-      <button class="btn fill" data-do="reading">Kilometerstand eintragen</button>
+    const v = car(), rs = L.readingsOf(S, v.id), l = L.lease(S, v), ps = L.periods(S, v.id).reverse(), mine = S.trips.filter(t => t.vid === v.id);
+    const ms = Array.from({ length: 6 }, (_, i) => L.shiftMonth(L.monthStr(Date.now()), i - 5)), bars = ms.map(m => ({ m, ...L.stats(mine.filter(t => L.monthStr(t.start) === m)) })), max = Math.max(1, ...bars.map(b => b.km));
+    if (!ms.includes(statM)) statM = ms[5];
+    const sel = range === 'monat' ? mine.filter(t => L.monthStr(t.start) === statM) : range === 'jahr' ? mine.filter(t => L.monthStr(t.start).startsWith(ms[5].slice(0, 4))) : mine;
+    const x = L.stats(sel), name = range === 'monat' ? mName(statM) : range === 'jahr' ? `Jahr ${ms[5].slice(0, 4)}` : 'Alle Fahrten';
+    const tile = (i, t, w) => `<div class="card tile"><span class="ic ${i}">${ICON[i]}</span><span class="soft small">${t}</span><b>${w}</b></div>`;
+    return `${head('Übersicht')}${totals(true)}<button class="btn fill" data-do="reading">Kilometerstand eintragen</button>
+      <div class="rng" role="group" aria-label="Zeitraum">${[['monat', 'Monat'], ['jahr', 'Jahr'], ['gesamt', 'Gesamt']].map(([k, t]) => `<button data-do="range" data-v="${k}" aria-pressed="${range === k}">${t}</button>`).join('')}</div>
+      <section class="card"><span class="soft small">Getrackt, ${name}</span><p class="figure">${km(x.km, 1)} <small>km</small></p>
+        <div class="chart">${bars.map(b => `<button data-do="bar" data-v="${b.m}" aria-pressed="${range === 'monat' && b.m === statM}" aria-label="${mName(b.m)}: ${km(b.km)} km, davon ${km(b.g)} geschäftlich und ${km(b.p)} privat"><span class="col"><em>${b.km ? km(b.km) : ''}</em>${b.p ? `<i class="kl" style="height:${b.p / max * 100}px"></i>` : ''}${b.g ? `<i class="kg" style="height:${b.g / max * 100}px"></i>` : ''}</span><span class="ml">${new Date(+b.m.slice(0, 4), +b.m.slice(5) - 1, 1).toLocaleDateString('de-DE', { month: 'short' }).replace('.', '')}</span></button>`).join('')}</div>
+        <p class="legend"><span><i class="key kg"></i>Geschäftlich</span><span><i class="key kl"></i>Privat</span></p></section>
+      <div class="tiles">${tile('g', 'Geschäftlich', `${km(x.g, 1)} <small>km</small>`)}${tile('l', 'Privat', `${km(x.p, 1)} <small>km</small>`)}${tile('n', 'Fahrten', x.n)}${tile('t', 'Fahrzeit', `${Math.floor(x.min / 60)} <small>Std.</small> ${x.min % 60} <small>Min.</small>`)}</div>
       <h2>Deine echte Laufleistung</h2>${l ? `<dl><div><dt>Schnitt pro Monat</dt><dd>${km(l.perMonth)} km</dd></div><div><dt>Hochgerechnet aufs Jahr</dt><dd>${km(l.perYear)} km</dd></div><div><dt>Datenbasis</dt><dd>${l.days} Tage</dd></div></dl>${l.days < 60 ? '<p class="soft small">Ab etwa drei Monaten wird die Hochrechnung verlässlich.</p>' : ''}` : '<p class="soft">Sobald zwei Kilometerstände eingetragen sind, siehst du hier deinen Schnitt.</p>'}
       ${v.kmYear ? `<h2>Leasing</h2><dl><div><dt>Vereinbart pro Jahr</dt><dd>${km(v.kmYear)} km</dd></div>${l?.allowed !== undefined ? `<div><dt>Bis ${dd(l.until)} erlaubt</dt><dd>${km(l.allowed)} km</dd></div><div><dt>Tatsächlich gefahren</dt><dd>${km(l.used)} km</dd></div><div><dt>${l.diff > 0 ? 'Drüber' : 'Puffer'}</dt><dd class="${l.diff > 0 ? 'miss' : ''}">${km(Math.abs(l.diff))} km</dd></div>${l.end !== undefined ? `<div><dt>Prognose zum Vertragsende</dt><dd class="${l.end > 0 ? 'miss' : ''}">${km(Math.abs(l.end))} km ${l.end > 0 ? 'zu viel' : 'übrig'}</dd></div>` : ''}` : ''}</dl>` : '<button class="link" data-do="car" data-v="'+v.id+'">Leasingvertrag hinterlegen</button>'}
-      ${ps.length ? `<h2>Wofür du fährst</h2><p class="legend"><span><i class="key kg"></i>Geschäftlich</span><span><i class="key kl"></i>Langstrecke</span><span><i class="key kr"></i>Alltag</span></p>${ps.map(p => `<div class="per"><div class="top"><span>${dd(p.from)} bis ${dd(p.to)}</span><b>${km(p.total)} km</b></div><div class="bar" aria-hidden="true"><i class="kg" style="flex:${p.biz}"></i><i class="kl" style="flex:${p.long}"></i><i class="kr" style="flex:${p.rest}"></i></div><span class="soft small">${km(p.biz)} geschäftlich, ${km(p.long)} Langstrecke, ${km(p.rest)} Alltag</span>${p.over ? '<p class="miss small">Getrackt ist mehr als der Tacho zeigt. Prüfe Fahrten und Kilometerstände.</p>' : ''}</div>`).join('')}` : ''}
+      ${ps.length ? `<h2>Wofür du fährst</h2><p class="legend"><span><i class="key kg"></i>Geschäftlich</span><span><i class="key kl"></i>Privat</span><span><i class="key kr"></i>Nicht getrackt</span></p>${ps.map(p => `<div class="per"><div class="top"><span>${dd(p.from)} bis ${dd(p.to)}</span><b>${km(p.total)} km</b></div><div class="bar" aria-hidden="true"><i class="kg" style="flex:${p.biz}"></i><i class="kl" style="flex:${p.long}"></i><i class="kr" style="flex:${p.rest}"></i></div><span class="soft small">${km(p.biz)} geschäftlich, ${km(p.long)} privat, ${km(p.rest)} nicht getrackt</span>${p.over ? '<p class="miss small">Getrackt ist mehr als der Tacho zeigt. Prüfe Fahrten und Kilometerstände.</p>' : ''}</div>`).join('')}` : ''}
       ${rs.length ? `<h2>Eingetragene Stände</h2><ul class="list">${rs.slice().reverse().map(r => `<li><button class="trip flat" data-do="reading" data-v="${r.id}"><i></i><span class="t">${dd(r.date)}</span><span class="k">${km(r.km)} km</span></button></li>`).join('')}</ul>` : ''}`;
   },
   mehr() {
@@ -96,11 +104,20 @@ const V = {
       <p class="soft small">Für Adressen und Routen gehen die Koordinaten von Start, Ziel und Lücken an OpenStreetMap-Dienste. Karten- und Routendaten © OpenStreetMap-Mitwirkende. Kein finanzamtkonformes Fahrtenbuch.</p>`;
   },
 };
+const seg = (type, attr) => `<div class="seg" role="group" aria-label="Art der Fahrt"><button type="button" class="g" data-type="g" data-v="g" ${attr} aria-pressed="${type === 'g'}">Geschäftlich</button><button type="button" class="l" data-type="l" data-v="l" ${attr} aria-pressed="${type === 'l'}">Privat</button></div>`;
+const svg = d => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = { g: svg('<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M9 8V5h6v3M3 13h18"/>'), l: svg('<path d="M4 11l8-7 8 7v9H4zM10 20v-6h4v6"/>'), n: svg('<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h6a3 3 0 0 0 0-6h-4a3 3 0 0 1 0-6h6"/>'), t: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>') };
+// Gesamtkilometer: letzter Tachostand plus alles, was seitdem getrackt wurde
+function totals(detail) {
+  const mine = S.trips.filter(t => t.vid === S.current), last = L.readingsOf(S, S.current).at(-1), all = L.stats(mine), since = last ? L.stats(mine.filter(t => L.dayStr(t.start) >= last.date)).km : 0;
+  const sub = last ? (since ? `Tacho ${km(last.km)} km am ${dd(last.date)}, plus ${km(since)} km getrackt` : `Tachostand vom ${dd(last.date)}`) : 'Nur getrackte Fahrten, Tachostand fehlt noch';
+  return `<section class="card total"><span class="soft small">Gesamtkilometer</span><p class="figure">${km(last ? last.km + since : all.km)} <small>km</small></p>${detail ? `<span class="soft small">${sub}</span>` : `<span class="soft small">Davon getrackt</span><p class="legend"><span><i class="key kg"></i>${km(all.g)} km geschäftlich</span><span><i class="key kl"></i>${km(all.p)} km privat</span></p>`}</section>`;
+}
 const short = s => { const p = (s || '?').split(','); return (p.at(-1).trim().replace(/^\d{5} /, '')) || '?'; };
 const OWN = { privat: 'Privatauto, Kilometerpauschale', arbeitgeber: 'Firmenwagen vom Arbeitgeber', betrieb: 'Auto im eigenen Betrieb' };
 function render() {
   $('#tabs').hidden = !S.vehicles.length; $('#tabs').style.display = S.vehicles.length ? '' : 'none';
-  if (!S.vehicles.length) { $('#view').innerHTML = `<h1 style="margin-bottom:16px">Fahrtenlog</h1><p>Geschäftsfahrten und Langstrecken per Knopfdruck, dazu einmal im Monat der Kilometerstand.</p>${install()}<button class="btn fill" data-do="car">Fahrzeug anlegen</button><label class="btn" style="text-align:center;color:inherit;font-size:17px">Backup einspielen<input type="file" accept="application/json,.json" data-ch="restore" hidden></label>`; return; }
+  if (!S.vehicles.length) { $('#view').innerHTML = `<h1 style="margin-bottom:16px">Fahrtenlog</h1><p>Geschäftliche und private Fahrten per Knopfdruck, dazu einmal im Monat der Kilometerstand.</p>${install()}<button class="btn fill" data-do="car">Fahrzeug anlegen</button><label class="btn" style="text-align:center;color:inherit;font-size:17px">Backup einspielen<input type="file" accept="application/json,.json" data-ch="restore" hidden></label>`; return; }
   $('#view').innerHTML = V[tab](); tick();
   document.querySelectorAll('#tabs button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
 }
@@ -116,7 +133,7 @@ function editTrip(t, fresh) {
   let type = t.type, round = t.round; const mins = (t.end - t.start) / 60000;
   const hint = fresh && t.km < 1 && mins > 10 ? 'Kaum Kilometer für diese Dauer. Warst du hin und zurück in einer Fahrt? Dann trag die Kilometer selbst ein oder berechne die Strecke aus den Adressen.' : t.src === 'geschätzt' && t.km ? 'Ohne Netz geschätzt. Tippe auf „Strecke berechnen“, sobald du wieder online bist.' : fresh && t.src === 'route' ? 'Die App war zwischendurch zu. Die Lücke wurde mit der schnellsten Straßenroute gefüllt, bitte kurz prüfen.' : '';
   open(`<h2>${isNew ? 'Fahrt nachtragen' : fresh ? 'Fahrt beendet' : 'Fahrt bearbeiten'}</h2>${hint ? `<div class="note" style="background:var(--ground)"><p>${hint}</p></div>` : ''}<form>
-    <div class="seg" role="group" aria-label="Art der Fahrt"><button type="button" class="g" data-type="g">Geschäftlich</button><button type="button" class="l" data-type="l">Langstrecke</button></div>
+    ${fresh ? '<p><strong>War die Fahrt geschäftlich oder privat?</strong></p>' : ''}${seg(t.type, '')}
     <label>Zweck oder Kunde<input name="purpose" value="${esc(t.purpose)}" placeholder="z. B. Vor-Ort-Termin, Name des Kunden"></label>
     ${recent.length ? `<div class="chips">${recent.map(r => `<button type="button" data-chip="${esc(r)}">${esc(r)}</button>`).join('')}</div>` : ''}
     <label>Von<input name="from" value="${esc(t.from)}"></label><label>Nach<input name="to" value="${esc(t.to)}"></label>
@@ -201,12 +218,14 @@ async function restore(file) {
 const DO = {
   start: v => start(v), stop, close, export: exportMonth, reading: v => editReading(v), car: v => editCar(v),
   discard() { if (confirm('Diese Fahrt verwerfen? Sie wird nicht gespeichert.')) { geo.unwatch(); lock?.release?.().catch(() => {}); S.active = null; save(); render(); } },
+  type(v, b) { const t = S.trips.find(x => x.id === b.dataset.id); if (!t || t.type === v) return; t.type = v; save(); render(); toast(v === 'g' ? 'Jetzt geschäftlich' : 'Jetzt privat'); },
+  range(v) { range = v; render(); }, bar(v) { statM = v; range = 'monat'; render(); },
   month(v) { month = L.shiftMonth(month, +v); render(); },
   edit: v => editTrip(S.trips.find(t => t.id === v)),
   add: () => editTrip({ id: uid(), type: 'g', vid: S.current, start: Date.now() - 36e5, end: Date.now(), from: '', to: '', purpose: '', km: 0, src: 'manuell', round: false }),
   async backup() { const { active, ...d } = S, day = L.dayStr(Date.now()); if (await share(new Blob([JSON.stringify(d)], { type: 'application/json' }), `Fahrtenlog-Backup_${day}.json`)) { S.lastBackup = day; save(); render(); } },
 };
-document.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b && !b.disabled) DO[b.dataset.do](b.dataset.v); const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; render(); scrollTo(0, 0); } });
+document.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b && !b.disabled) DO[b.dataset.do](b.dataset.v, b); const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; render(); scrollTo(0, 0); } });
 document.addEventListener('change', e => { const k = e.target.dataset.ch; if (k === 'car') { S.current = e.target.value; save(); render(); } if (k === 'awake') { S.awake = e.target.checked; save(); } if (k === 'restore' && e.target.files[0]) restore(e.target.files[0]); });
 document.addEventListener('submit', e => { if (e.target.dataset.form === 'me') { e.preventDefault(); S.me = Object.fromEntries(new FormData(e.target)); save(); toast('Angaben gespeichert'); } });
 

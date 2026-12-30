@@ -1,10 +1,10 @@
 # Fahrtenlog
 
-Web-App fürs Handy: Geschäftsfahrten und private Langstrecken per Knopfdruck tracken, am Monatsersten den Kilometerstand eintragen.
+Web-App fürs Handy: Geschäftliche und private Fahrten per Knopfdruck tracken, am Monatsersten den Kilometerstand eintragen.
 
 - **Geschäftlich** landet im Monats-PDF (Eigenbeleg) und in der CSV.
-- **Langstrecke** zählt nur für die Laufleistung.
-- **Alltag** ergibt sich aus Kilometerstand minus getrackter Fahrten.
+- **Privat** zählt nur für die Laufleistung. Die Art lässt sich bei jeder Fahrt nachträglich umschalten.
+- **Nicht getrackt** ergibt sich aus Kilometerstand minus getrackter Fahrten.
 - Leasing: Schnitt, Hochrechnung, Puffer und Prognose zum Vertragsende.
 
 ## Aufs iPhone legen

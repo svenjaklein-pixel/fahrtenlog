@@ -16,3 +16,4 @@ test('Leasing und Aufteilung', () => {
   assert.ok(Math.abs(l.diff + 47.9) < 1); assert.equal(l.total, 90000);
 });
 test('CSV entschärft Formeln', () => { assert.match(L.csv([{ start: 0, end: 0, type: 'g', from: '=1+1', to: 'a;b', purpose: '', km: 1, vid: 1 }], []), /'=1\+1;"a;b"/); });
+test('Summen getrennt nach Art', () => { assert.deepEqual(L.stats([{ type: 'g', km: 10.1, start: 0, end: 6e5 }, { type: 'l', km: 5.2, start: 0, end: 3e5 }]), { g: 10.1, p: 5.2, km: 15.3, n: 2, min: 15 }); });

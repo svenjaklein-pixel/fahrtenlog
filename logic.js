@@ -35,7 +35,7 @@ export function tripAmount(trip, v) { return v?.owner === 'privat' ? cents(trip.
 
 export function readingsOf(state, vid) { return state.readings.filter(r => r.vid === vid).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.km - b.km); }
 
-// Abschnitte zwischen zwei Kilometerständen: gesamt, geschäftlich, Langstrecke, Rest = Alltag
+// Abschnitte zwischen zwei Kilometerständen: gesamt, geschäftlich, privat, Rest = nicht getrackt
 export function periods(state, vid) {
   const rs = readingsOf(state, vid), out = [];
   for (let i = 1; i < rs.length; i++) {
@@ -71,8 +71,13 @@ export function csv(trips, vehicles) {
   const rows = [['Datum', 'Start', 'Ende', 'Art', 'Von', 'Nach', 'Zweck', 'km', 'Betrag EUR', 'Fahrzeug']];
   for (const t of trips) {
     const v = vehicles.find(x => x.id === t.vid);
-    rows.push([dayStr(t.start).split('-').reverse().join('.'), localInput(t.start).slice(11), localInput(t.end).slice(11), t.type === 'g' ? 'geschäftlich' : 'Langstrecke privat',
+    rows.push([dayStr(t.start).split('-').reverse().join('.'), localInput(t.start).slice(11), localInput(t.end).slice(11), t.type === 'g' ? 'geschäftlich' : 'privat',
       t.from, t.to, t.purpose, t.km.toFixed(1).replace('.', ','), t.type === 'g' ? de(tripAmount(t, v)) : '', v?.name]);
   }
   return '\ufeff' + rows.map(r => r.map(q).join(';')).join('\r\n');
+}
+
+export function stats(trips) {
+  const sum = k => round1(trips.filter(t => t.type === k).reduce((s, t) => s + t.km, 0)), g = sum('g'), p = sum('l');
+  return { g, p, km: round1(g + p), n: trips.length, min: Math.round(trips.reduce((s, t) => s + Math.max(0, t.end - t.start), 0) / 6e4) };
 }
