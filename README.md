@@ -14,7 +14,7 @@ Link in Safari öffnen, Teilen, „Zum Home-Bildschirm“. Danach nur noch über
 Solange die App offen ist, zählt das GPS. iOS stoppt die Ortung von Web-Apps bei gesperrtem Handy oder wenn eine andere App vorne ist. Diese Lücken füllt die App beim Beenden mit der schnellsten Straßenroute (OSRM). Umwege in einer Lücke werden nicht erkannt, die Kilometer sind änderbar.
 
 ## Daten
-Alles liegt im Speicher des Handys, nichts in diesem Repository. Koordinaten von Start, Ziel und Lücken gehen zur Adress- und Routensuche an OpenStreetMap-Dienste (Nominatim, OSRM). Backup unter „Mehr“.
+Alles liegt im Speicher des Handys, nichts in diesem Repository. Koordinaten von Start, Ziel und Lücken gehen zur Adress- und Routensuche an OpenStreetMap-Dienste (Nominatim, OSRM).
 
 Die App ist kein finanzamtkonformes Fahrtenbuch und ersetzt keine Steuerberatung.
 

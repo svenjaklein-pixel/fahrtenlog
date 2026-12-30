@@ -12,11 +12,12 @@ const num = s => { s = String(s).trim().replace(/\s/g, ''); if (s === '') return
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const TYPE = { g: 'Geschäftlich', l: 'Privat' };
 const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
-const blank = () => ({ version: 1, vehicles: [], current: null, trips: [], readings: [], active: null, me: { name: '', firm: '', addr: '' }, awake: true, lastBackup: null });
+const blank = () => ({ version: 1, vehicles: [], current: null, trips: [], readings: [], active: null, me: { name: '', firm: '', addr: '' }, awake: true });
 
 let S; try { S = { ...blank(), ...JSON.parse(localStorage.getItem(KEY)) }; } catch { S = blank(); }
+function ensureCar() { if (!S.vehicles.length) { S.vehicles.push({ id: uid(), name: 'Cupra Leon Sportstourer', plate: '', owner: 'arbeitgeber', rate: L.RATE, kmYear: 24000, leaseStart: '2026-10-27', leaseEnd: '2027-10-28', leaseStartKm: null, leaseRate: null }); } if (!car()) S.current = S.vehicles[0].id; }
 let tab = 'fahren', month = L.monthStr(Date.now()), lock = null, geoErr = '', busy = false, range = 'monat', statM = month;
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('Speichern fehlgeschlagen. Bitte unter „Mehr“ ein Backup sichern.'); } }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('Speichern fehlgeschlagen. Der Speicher des Handys ist voll.'); } }
 const car = (id = S.current) => S.vehicles.find(v => v.id === id);
 let tt; function toast(s) { const t = $('#toast'); t.textContent = s; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 4000); }
 
@@ -55,7 +56,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
 
 /* ---------- Ansichten ---------- */
 const head = t => `<div class="head"><h1>${t}</h1>${S.vehicles.length > 1 ? `<select data-ch="car" aria-label="Fahrzeug" ${S.active ? 'disabled' : ''}>${S.vehicles.map(v => `<option value="${v.id}" ${v.id === S.current ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select>` : `<span class="soft">${esc(car()?.name)}</span>`}</div>`;
-const install = () => standalone ? '' : `<div class="note"><p><strong>Erst auf den Home-Bildschirm legen.</strong> In Safari auf Teilen tippen, dann „Zum Home-Bildschirm“. Danach die App nur noch dort öffnen, denn Safari und Home-Bildschirm speichern getrennt.</p></div>`;
+const install = () => standalone || !/iPhone|iPad|Android/.test(navigator.userAgent) ? '' : `<div class="note"><p><strong>Erst auf den Home-Bildschirm legen.</strong> In Safari auf Teilen tippen, dann „Zum Home-Bildschirm“. Danach die App nur noch dort öffnen, denn Safari und Home-Bildschirm speichern getrennt.</p></div>`;
 const V = {
   fahren() {
     const a = S.active;
@@ -63,11 +64,11 @@ const V = {
       ${busy ? '<p role="status">Strecke und Adressen werden berechnet, einen Moment.</p>' : geoErr ? `<div class="note warn"><p>${geoErr}</p></div>` : a.first ? '<div class="note"><p><strong>Start gespeichert.</strong> Lass die App offen, dann läuft das GPS durch. Navi und Musik bedienst du über CarPlay. Sperrst du das Handy oder öffnest eine andere App, wird die Lücke am Ende mit der schnellsten Straßenroute gefüllt.</p></div>' : '<div class="note warn"><p><strong>Startpunkt wird gesucht.</strong> Lass die App noch kurz offen, bis er gespeichert ist.</p></div>'}
       <button class="btn fill big" data-do="stop" ${busy ? 'disabled' : ''}>Fahrt beenden</button><button class="link red" data-do="discard" ${busy ? 'disabled' : ''}>Fahrt verwerfen</button>`;
     const now = L.monthStr(Date.now()), due = !S.readings.some(r => r.vid === S.current && r.date.startsWith(now));
-    return `${head('Fahrt starten')}${install()}${totals()}
-      ${due ? `<div class="note"><p><strong>Kilometerstand für ${mName(now)} fehlt.</strong></p><button class="btn" data-do="reading">Kilometerstand eintragen</button></div>` : ''}
+    return `${head('Fahrt starten')}${totals()}
+      ${due && S.readings.some(r => r.vid === S.current) ? `<div class="note"><p><strong>Kilometerstand für ${mName(now)} fehlt.</strong></p><button class="btn" data-do="reading">Kilometerstand eintragen</button></div>` : ''}
       <button class="sign g" data-do="start" data-v="g"><b>Geschäftlich</b><span>Kommt in den Monatsbeleg</span></button>
       <button class="sign l" data-do="start" data-v="l"><b>Privat</b><span>Zählt nur für deine Kilometer</span></button>
-      <p class="soft small">Die Art kannst du nach der Fahrt jederzeit ändern. Kurze Wege wie Einkaufen musst du nicht starten, der Tachostand am Monatsersten erfasst sie mit.</p>`;
+      <p class="soft small">Die Art kannst du nach der Fahrt jederzeit ändern. Kurze Wege wie Einkaufen musst du nicht starten, der Tachostand am Monatsersten erfasst sie mit.</p>${install()}`;
   },
   fahrten() {
     const ts = S.trips.filter(t => t.vid === S.current && L.monthStr(t.start) === month).sort((a, b) => b.start - a.start);
@@ -96,11 +97,11 @@ const V = {
       ${rs.length ? `<h2>Eingetragene Stände</h2><ul class="list">${rs.slice().reverse().map(r => `<li><button class="trip flat" data-do="reading" data-v="${r.id}"><i></i><span class="t">${dd(r.date)}</span><span class="k">${km(r.km)} km</span></button></li>`).join('')}</ul>` : ''}`;
   },
   mehr() {
-    return `<div class="head"><h1>Mehr</h1></div><h2>Fahrzeuge</h2><ul class="list">${S.vehicles.map(v => `<li><button class="trip" data-do="car" data-v="${v.id}"><i></i><span class="t"><b>${esc(v.name)}</b><span class="soft small">${OWN[v.owner]}</span></span><span class="k"></span></button></li>`).join('')}</ul><button class="btn" data-do="car">Fahrzeug hinzufügen</button>
+    return `<div class="head"><h1>Mehr</h1></div><h2>Fahrzeuge</h2><ul class="list">${S.vehicles.map(v => `<li><button class="trip" data-do="car" data-v="${v.id}"><i></i><span class="t"><b>${esc(v.name)}</b><span class="soft small">${OWN[v.owner]}</span></span><span class="k"></span></button></li>`).join('')}</ul><button class="link" data-do="car">Weiteres Auto hinzufügen</button>
       <h2>Angaben für den Beleg</h2><form data-form="me"><label>Name<input name="name" autocomplete="name" value="${esc(S.me.name)}"></label><label>Firma<input name="firm" autocomplete="organization" value="${esc(S.me.firm)}"></label><label>Adresse<input name="addr" autocomplete="street-address" placeholder="Straße 1, 12345 Ort" value="${esc(S.me.addr)}"></label><button class="btn">Angaben speichern</button></form>
       <h2>Beim Einsteigen erinnern</h2><ol><li>Kurzbefehle öffnen, dann Automation, dann Plus.</li><li>CarPlay wählen, „Verbindet“ und „Sofort ausführen“.</li><li>Neuer leerer Kurzbefehl: „Mitteilung anzeigen“ mit dem Text „Fahrt starten?“.</li><li>Dasselbe mit „Trennt“ und „Fahrt beenden?“.</li></ol>
       <h2>Tracking</h2><label class="check"><input type="checkbox" data-ch="awake" ${S.awake ? 'checked' : ''}>Display während der Fahrt anlassen</label><p class="soft small">Genauer, weil das GPS durchläuft, solange die App offen ist.</p>
-      <h2>Daten sichern</h2><p>Alle Fahrten liegen nur auf diesem Handy. ${S.lastBackup ? `Letztes Backup: ${dd(S.lastBackup)}.` : 'Es gibt noch kein Backup.'}</p><button class="btn" data-do="backup">Backup sichern</button><label class="btn" style="text-align:center;color:inherit;font-size:17px">Backup oder Fahrzeugdatei einspielen<input type="file" accept="application/json,.json" data-ch="restore" hidden></label>
+      <p class="soft small">Alle Fahrten liegen nur auf diesem Handy.</p>
       <p class="soft small">Für Adressen und Routen gehen die Koordinaten von Start, Ziel und Lücken an OpenStreetMap-Dienste. Karten- und Routendaten © OpenStreetMap-Mitwirkende. Kein finanzamtkonformes Fahrtenbuch.</p>`;
   },
 };
@@ -111,13 +112,12 @@ const ICON = { g: svg('<rect x="3" y="8" width="18" height="12" rx="2"/><path d=
 function totals(detail) {
   const mine = S.trips.filter(t => t.vid === S.current), last = L.readingsOf(S, S.current).at(-1), all = L.stats(mine), since = last ? L.stats(mine.filter(t => L.dayStr(t.start) >= last.date)).km : 0;
   const sub = last ? (since ? `Tacho ${km(last.km)} km am ${dd(last.date)}, plus ${km(since)} km getrackt` : `Tachostand vom ${dd(last.date)}`) : 'Nur getrackte Fahrten, Tachostand fehlt noch';
+  if (!last && !detail) return `<section class="card total"><form data-form="odo"><label>Aktueller Kilometerstand<input class="kmin" name="km" inputmode="numeric" placeholder="z. B. 5.200" required></label><button class="btn fill" style="margin:0">Speichern und loslegen</button></form></section>`;
   return `<section class="card total"><span class="soft small">Gesamtkilometer</span><p class="figure">${km(last ? last.km + since : all.km)} <small>km</small></p>${detail ? `<span class="soft small">${sub}</span>` : `<span class="soft small">Davon getrackt</span><p class="legend"><span><i class="key kg"></i>${km(all.g)} km geschäftlich</span><span><i class="key kl"></i>${km(all.p)} km privat</span></p>`}</section>`;
 }
 const short = s => { const p = (s || '?').split(','); return (p.at(-1).trim().replace(/^\d{5} /, '')) || '?'; };
 const OWN = { privat: 'Privatauto, Kilometerpauschale', arbeitgeber: 'Firmenwagen vom Arbeitgeber', betrieb: 'Auto im eigenen Betrieb' };
 function render() {
-  $('#tabs').hidden = !S.vehicles.length; $('#tabs').style.display = S.vehicles.length ? '' : 'none';
-  if (!S.vehicles.length) { $('#view').innerHTML = `<h1 style="margin-bottom:16px">Fahrtenlog</h1><p>Geschäftliche und private Fahrten per Knopfdruck, dazu einmal im Monat der Kilometerstand.</p>${install()}<button class="btn fill" data-do="car">Fahrzeug anlegen</button><label class="btn" style="text-align:center;color:inherit;font-size:17px">Backup oder Fahrzeugdatei einspielen<input type="file" accept="application/json,.json" data-ch="restore" hidden></label>`; return; }
   $('#view').innerHTML = V[tab](); tick();
   document.querySelectorAll('#tabs button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
 }
@@ -209,24 +209,6 @@ function exportMonth() {
   b.onclick = () => share(pdf.build(g, v, S.me, month, no), `Fahrtkosten_${month}.pdf`);
   $('#xcsv').onclick = () => share(new Blob([L.csv(all, S.vehicles)], { type: 'text/csv' }), `Fahrten_${month}.csv`);
 }
-function addCar(n) {
-  const plate = p => String(p || '').replace(/[^a-z0-9]/gi, '').toUpperCase();
-  let v = S.vehicles.find(x => plate(x.plate) && plate(x.plate) === plate(n.plate));
-  if (!v && S.vehicles.length === 1 && confirm(`Angaben in dein vorhandenes Fahrzeug „${S.vehicles[0].name}“ übernehmen? Abbrechen legt ein neues an.`)) v = S.vehicles[0];
-  const keep = v?.leaseStartKm; if (v) Object.assign(v, n, { id: v.id }); else { v = { id: uid(), rate: L.RATE, ...n }; S.vehicles.push(v); }
-  v.leaseStartKm = n.leaseStartKm ?? keep ?? null; if (!S.active) S.current = v.id; navigator.storage?.persist?.(); save(); tab = 'fahren'; render(); toast('Fahrzeug eingetragen'); firstReading();
-}
-const firstReading = () => { if (car() && !S.active && !S.readings.some(r => r.vid === S.current)) editReading(); };
-async function restore(file) {
-  try {
-    const d = JSON.parse(await file.text());
-    if (d.kind === 'fahrtenlog-fahrzeug' && d.vehicle?.name) return addCar(d.vehicle);
-    if (!['vehicles', 'trips', 'readings'].every(k => Array.isArray(d[k])) || !d.vehicles.length) throw 0;
-    if (S.vehicles.length && !confirm('Alle jetzigen Daten durch das Backup ersetzen?')) return;
-    S = { ...blank(), ...d, active: null }; if (!car()) S.current = S.vehicles[0].id; save(); render(); toast('Backup eingespielt');
-  } catch { toast('Diese Datei ist kein Fahrtenlog-Backup.'); }
-}
-
 /* ---------- Ereignisse ---------- */
 const DO = {
   start: v => start(v), stop, close, export: exportMonth, reading: v => editReading(v), car: v => editCar(v),
@@ -236,12 +218,19 @@ const DO = {
   month(v) { month = L.shiftMonth(month, +v); render(); },
   edit: v => editTrip(S.trips.find(t => t.id === v)),
   add: () => editTrip({ id: uid(), type: 'g', vid: S.current, start: Date.now() - 36e5, end: Date.now(), from: '', to: '', purpose: '', km: 0, src: 'manuell', round: false }),
-  async backup() { const { active, ...d } = S, day = L.dayStr(Date.now()); if (await share(new Blob([JSON.stringify(d)], { type: 'application/json' }), `Fahrtenlog-Backup_${day}.json`)) { S.lastBackup = day; save(); render(); } },
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b && !b.disabled) DO[b.dataset.do](b.dataset.v, b); const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; render(); scrollTo(0, 0); } });
-document.addEventListener('change', e => { const k = e.target.dataset.ch; if (k === 'car') { S.current = e.target.value; save(); render(); } if (k === 'awake') { S.awake = e.target.checked; save(); } if (k === 'restore' && e.target.files[0]) restore(e.target.files[0]); });
-document.addEventListener('submit', e => { if (e.target.dataset.form === 'me') { e.preventDefault(); S.me = Object.fromEntries(new FormData(e.target)); save(); toast('Angaben gespeichert'); } });
+document.addEventListener('change', e => { const k = e.target.dataset.ch; if (k === 'car') { S.current = e.target.value; save(); render(); } if (k === 'awake') { S.awake = e.target.checked; save(); } });
+document.addEventListener('submit', e => {
+  if (e.target.dataset.form === 'odo') { e.preventDefault(); const k = num(e.target.km.value); if (k === null) return toast('Bitte nur Ziffern eintragen.'); S.readings.push({ id: uid(), vid: S.current, date: L.dayStr(Date.now()), km: Math.round(k) }); navigator.storage?.persist?.(); save(); render(); return toast('Kilometerstand gespeichert'); }
+  if (e.target.dataset.form === 'me') { e.preventDefault(); S.me = Object.fromEntries(new FormData(e.target)); save(); toast('Angaben gespeichert'); } });
 
-render();
-if (S.active) S.active.end ? stop() : track(); else firstReading();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+ensureCar(); save(); render();
+if (S.active) S.active.end ? stop() : track();
+// Neue Version übernehmen, sobald keine Fahrt läuft und kein Formular offen ist
+if ('serviceWorker' in navigator) {
+  const had = navigator.serviceWorker.controller; let fresh = false;
+  const swap = () => { if (fresh && !S.active && !busy && !sheet.open) location.reload(); };
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) { fresh = true; swap(); } });
+  navigator.serviceWorker.register('sw.js').then(r => document.addEventListener('visibilitychange', () => { if (!document.hidden) { r.update().catch(() => {}); swap(); } }));
+}
