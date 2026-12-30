@@ -54,8 +54,8 @@ export function lease(state, v) {
   const a = rs[0], b = rs.at(-1), days = daysBetween(a.date, b.date); if (days < 1) return null;
   const driven = b.km - a.km, perDay = driven / days;
   const r = { days, driven, perMonth: perDay * 365 / 12, perYear: perDay * 365, since: a.date, until: b.date };
-  if (v.kmYear && v.leaseStart) {
-    const startKm = v.leaseStartKm ?? a.km, used = b.km - startKm, d = Math.max(0, daysBetween(v.leaseStart, b.date));
+  if (v.kmYear && v.leaseStart && v.leaseStartKm != null) {
+    const startKm = v.leaseStartKm, used = b.km - startKm, d = Math.max(0, daysBetween(v.leaseStart, b.date));
     r.used = used; r.allowed = v.kmYear * d / 365; r.diff = used - r.allowed;
     if (v.leaseEnd) {
       const all = daysBetween(v.leaseStart, v.leaseEnd) + 1, left = Math.max(0, all - d);

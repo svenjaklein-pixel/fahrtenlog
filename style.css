@@ -80,3 +80,4 @@ ol{padding-left:22px;margin:0 0 14px}li{margin-bottom:5px}.list li{margin:0}
 .open{display:grid;grid-template-columns:1fr auto;gap:12px;width:100%;padding:16px 2px 12px;border:0;background:none;text-align:left}.open .t{min-width:0;overflow-wrap:anywhere}.open .t b{display:block;font-weight:650}.open .k{font:700 23px/1.2 var(--din);white-space:nowrap;font-variant-numeric:tabular-nums}
 .seg{border:0;border-radius:12px;background:var(--field);padding:3px;gap:3px}.seg button{border-radius:10px;min-height:44px;color:var(--soft)}.tc .seg{margin:0}dialog .seg button{min-height:58px;font-size:18px}
 #toast{background:var(--ink);color:#000}
+.head h1{white-space:nowrap}.head>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
